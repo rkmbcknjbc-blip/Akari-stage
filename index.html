@@ -334,6 +334,14 @@
             <button id="toggleSound" type="button" class="px-3 py-1.5 rounded-full text-xs font-bold border border-pink-200 bg-white text-pink-700">
               🔔 音效：關
             </button>
+            <button id="toggleVoice" type="button" class="px-3 py-1.5 rounded-full text-xs font-bold border border-pink-200 bg-white text-pink-700">
+              🔊 語音朗讀：關
+            </button>
+            <select id="voiceLangSelect" aria-label="語音語言" class="px-2.5 py-1.5 rounded-full text-xs font-bold border border-pink-200 bg-white text-pink-700 outline-none">
+              <option value="ja-JP">日本語（元氣音調）</option>
+              <option value="zh-HK">廣東話 / 繁中</option>
+              <option value="en-US">English</option>
+            </select>
             <button id="toggleLayers" type="button" class="px-3 py-1.5 rounded-full text-xs font-bold border border-pink-200 bg-white text-pink-700">
               🗂 圖層檢視
             </button>
@@ -632,6 +640,8 @@
       const toggleWave = document.getElementById('toggleWave');
       const toggleSmile = document.getElementById('toggleSmile');
       const toggleSound = document.getElementById('toggleSound');
+      const toggleVoice = document.getElementById('toggleVoice');
+      const voiceLangSelect = document.getElementById('voiceLangSelect');
       const toggleLayers = document.getElementById('toggleLayers');
       const layerDrawer = document.getElementById('layerDrawer');
       const layerChecklist = document.getElementById('layerChecklist');
@@ -641,6 +651,8 @@
       let isWavingEnabled = true;
       let forceSmile = false;
       let soundEnabled = false;
+      let voiceEnabled = false;
+      let isSpeakingTTS = false;
       let encourageBag = [];
       let encourageShownCount = 0;
       let lastEncourageIdx = -1;
@@ -686,6 +698,68 @@
           });
         } catch (e) {
           // Audio blocked or unsupported
+        }
+      }
+
+
+      // ===== Browser TTS Readout (Web Speech API, device voices) =====
+      function pickVoice(langCode) {
+        if (!('speechSynthesis' in window)) return null;
+        const voices = window.speechSynthesis.getVoices() || [];
+        if (!voices.length) return null;
+        const lower = langCode.toLowerCase();
+        const exact = voices.filter(v => (v.lang || '').toLowerCase() === lower);
+        const prefix = voices.filter(v => (v.lang || '').toLowerCase().startsWith(lower.slice(0, 2)));
+        const pool = exact.length ? exact : prefix;
+        if (!pool.length) return null;
+        // Prefer bright female-sounding system voices when available
+        const preferred = pool.find(v => /kyoko|o-ren|haruka|ayumi|nanami|sinji|sin-ji|tracy|tingting|samantha|karen|google/i.test(v.name));
+        return preferred || pool[0];
+      }
+
+      function stopVoice() {
+        isSpeakingTTS = false;
+        if ('speechSynthesis' in window) {
+          try { window.speechSynthesis.cancel(); } catch (e) {}
+        }
+      }
+
+      function speakTTS(zh, ja, en) {
+        if (!voiceEnabled || !('speechSynthesis' in window)) return;
+        stopVoice();
+        const lang = voiceLangSelect ? voiceLangSelect.value : 'ja-JP';
+        const rawText = lang === 'ja-JP' ? ja : lang === 'en-US' ? en : zh;
+        const cleanText = (rawText || '').replace(/【[^】]*】/g, '').replace(/[♪★♥✦✨👋🌤📅🎄🎅🎁❄️🧣💡]/g, '').trim();
+        if (!cleanText) return;
+        try {
+          const utter = new SpeechSynthesisUtterance(cleanText);
+          utter.lang = lang;
+          // Bright, cheerful higher-pitched tuning for an energetic idol feel
+          utter.pitch = lang === 'ja-JP' ? 1.24 : 1.15;
+          utter.rate = lang === 'ja-JP' ? 1.05 : 1.0;
+          const v = pickVoice(lang);
+          if (v) utter.voice = v;
+          utter.onstart = () => {
+            isSpeakingTTS = true;
+            talkUntil = Math.max(talkUntil, performance.now() + 8000);
+          };
+          utter.onend = () => {
+            isSpeakingTTS = false;
+            talkUntil = performance.now() + 180;
+          };
+          utter.onerror = () => { isSpeakingTTS = false; };
+          window.speechSynthesis.speak(utter);
+        } catch (e) {
+          isSpeakingTTS = false;
+        }
+      }
+
+      if ('speechSynthesis' in window) {
+        try { window.speechSynthesis.getVoices(); } catch (e) {}
+        if (typeof window.speechSynthesis.onvoiceschanged !== 'undefined') {
+          window.speechSynthesis.onvoiceschanged = () => {
+            try { window.speechSynthesis.getVoices(); } catch (e) {}
+          };
         }
       }
 
@@ -762,6 +836,7 @@
         if (options.status) statusBadge.textContent = options.status;
         spawnBurst(options.bx || 0.5, options.by || 0.3, options.count || 10);
         playChime(options.sound || 'sparkle');
+        speakTTS(zh, ja, en);
       }
 
       // ===== HK Date & Festival Logic =====
@@ -972,6 +1047,23 @@
         if (soundEnabled) playChime('sparkle');
       });
 
+      toggleVoice.addEventListener('click', () => {
+        voiceEnabled = !voiceEnabled;
+        toggleVoice.classList.toggle('chip-active', voiceEnabled);
+        toggleVoice.textContent = voiceEnabled ? '🔊 語音朗讀：開' : '🔊 語音朗讀：關';
+        if (voiceEnabled) {
+          speakTTS(subZh.textContent, subJa.textContent, subEn.textContent);
+        } else {
+          stopVoice();
+        }
+      });
+
+      voiceLangSelect.addEventListener('change', () => {
+        if (voiceEnabled) {
+          speakTTS(subZh.textContent, subJa.textContent, subEn.textContent);
+        }
+      });
+
       toggleLayers.addEventListener('click', () => {
         const opening = layerDrawer.classList.contains('hidden');
         layerDrawer.classList.toggle('hidden', !opening);
@@ -1069,7 +1161,7 @@
         eyesClosedLayer.style.opacity = isBlinking ? '1' : '0';
 
         // Talking lip-sync mouth movement
-        if (now < talkUntil) {
+        if (isSpeakingTTS || now < talkUntil) {
           const talkVal = 0.62 + Math.abs(Math.sin(t * 13.5)) * 0.48;
           mouthOpenLayer.style.transform = `scaleY(${talkVal.toFixed(3)})`;
         } else {
